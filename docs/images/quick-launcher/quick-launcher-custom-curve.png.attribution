@@ -1,0 +1,8 @@
+asset:        quick-launcher-custom-curve.png
+title:        Quick Launcher custom curve editor
+author:       EffectCraft contributors
+source:       original work (EffectCraft UI screenshot)
+license:      MIT OR Apache-2.0
+license-file:
+added:        2026-12-30 by EffectCraft contributors for the Quick Launcher manual
+notes:        EffectCraft UI only (English), showing a saved custom curve with an added point, its handles and Symmetric/Individual controls; no desktop, dialog or file paths. PNG metadata stripped.

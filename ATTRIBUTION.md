@@ -99,6 +99,13 @@ Screenshots of EffectCraft itself, rendered headlessly, showing only procedurall
 | `docs/images/effectcraft-graph-editor.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (EffectCraft Graph Editor) | MIT OR Apache-2.0 |
 | `docs/images/effectcraft-effects.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (EffectCraft effects) | MIT OR Apache-2.0 |
 | `docs/images/effectcraft-render-queue.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (EffectCraft Render Queue panel with the demo compositions queued for H.264 and ProRes export) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-search.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher search) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-snapshots.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher Snapshots gallery) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-settings.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher Settings) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-shortcut-builder.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher shortcut builder) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-keyframe-easing.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher keyframe easing mode) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-keyframe-bounce.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher keyframe bounce mode) | MIT OR Apache-2.0 |
+| `docs/images/quick-launcher/quick-launcher-custom-curve.png` | EffectCraft contributors | Original work: screenshot of EffectCraft (Quick Launcher custom curve editor) | MIT OR Apache-2.0 |
 
 ## Code-drawn assets (original work, MIT OR Apache-2.0)
 

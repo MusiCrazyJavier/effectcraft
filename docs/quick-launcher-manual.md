@@ -25,7 +25,7 @@ Quick Launcher is a keyboard-first entry point, not a replacement editor. Where 
 - **Save Frame As…** uses the existing frame-save command (`comp.saveFrameAs`).
 - Keyframe curve mode uses the same keyframe Bezier ease model and batch easing update as the Graph Editor and Ease Presets. Changes are applied through the engine command `keys.applyCurvePreset`, so they behave like other keyframe edits and form one Undo step.
 - The bounce keyframe generator, Squash & stretch, the saved custom-curve library and the snapshot capture/gallery are new features added for Quick Launcher, backed by their own engine commands (`keys.applyCurvePreset`, `quickLauncher.capture`, `quickLauncher.gallery`, `quickLauncher.exportCapture`, `quickLauncher.copyCapture`, `quickLauncher.deleteCaptures`). They are not wrappers around older tools.
-- The launcher panel changes project and settings state through registered engine commands rather than editing them directly, so the same actions work from the CLI and automation interface, not only from the launcher window.
+- The launcher panel changes project and settings state through registered engine commands rather than editing them directly, so the actions that edit the project or launcher settings are also available to the CLI and automation interface. Window-only actions such as opening the gallery or settings, and the clipboard copy that the desktop performs, are frontend events; headless automation uses the engine commands directly for applying, capturing and managing the gallery.
 
 ## Search for effects and presets
 

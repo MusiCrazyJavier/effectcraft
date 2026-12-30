@@ -17,6 +17,16 @@ The toolbar on the right side of the launcher contains, from left to right:
 
 When no layer is selected, the launcher hides the search field and shows **No layer is selected.** The capture, gallery, save and settings tools are still available.
 
+## Quick Launcher and existing tools
+
+Quick Launcher is a keyboard-first entry point, not a replacement editor. Where EffectCraft already has a tool or command, the launcher calls it instead of adding a separate implementation:
+
+- Search reads the existing effect, plug-in, built-in animation preset, text preset and user preset registries. Applying a result calls the same engine commands the rest of EffectCraft uses: `effect.apply` for effects and plug-ins, `anim.applyBuiltinPreset` for built-in animation presets, `layer.applyTextPreset` for text animation presets and `anim.applyPreset` for user `.ecpreset` files.
+- **Save Frame As…** uses the existing frame-save command (`comp.saveFrameAs`).
+- Keyframe curve mode uses the same keyframe Bezier ease model and batch easing update as the Graph Editor and Ease Presets. Changes are applied through the engine command `keys.applyCurvePreset`, so they behave like other keyframe edits and form one Undo step.
+- The bounce keyframe generator, Squash & stretch, the saved custom-curve library and the snapshot capture/gallery are new features added for Quick Launcher, backed by their own engine commands (`keys.applyCurvePreset`, `quickLauncher.capture`, `quickLauncher.gallery`, `quickLauncher.exportCapture`, `quickLauncher.copyCapture`, `quickLauncher.deleteCaptures`). They are not wrappers around older tools.
+- The launcher panel changes project and settings state through registered engine commands rather than editing them directly, so the same actions work from the CLI and automation interface, not only from the launcher window.
+
 ## Search for effects and presets
 
 Select one or more layers, open Quick Launcher and start typing part of a name. Results appear below the search field, grouped under **Effects** (blue dot, including plug-ins) and **Presets** (red dot). Favorites appear first inside each group, and the search also accepts legacy names and initials: for example, `gb` finds **Gaussian Blur**.

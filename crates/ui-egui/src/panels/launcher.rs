@@ -25,8 +25,84 @@ use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 use crate::{Dialog, EffectcraftApp, a11y, widgets};
 
+// Layout of the floating Quick Launcher windows. These are dimensions of this component's own
+// drawing rather than shared widget roles: the launcher is a compact overlay with a fixed arrangement.
+/// Width of the floating Quick Launcher window.
 const LAUNCHER_WIDTH: f32 = 540.0;
+/// Height of one result row in the Quick Launcher list.
 const ROW_H: f32 = 31.0;
+/// Height of the Quick Launcher top bar and an empty results message.
+const BAR_H: f32 = 46.0;
+/// Vertical offset of the Quick Launcher above the window centre.
+const LAUNCHER_OFFSET_Y: f32 = -32.0;
+/// Height of the no-layer message row.
+const NO_LAYER_H: f32 = 38.0;
+/// Height of a section heading or compact button in the launcher windows.
+const COMPACT_H: f32 = 22.0;
+/// Height of a standard button in the launcher windows.
+const CONTROL_H: f32 = 24.0;
+/// Side of the search and favorite star icons in the launcher windows.
+const SMALL_ICON: f32 = 18.0;
+/// Side of the favorite star button box.
+const STAR_BOX: f32 = 24.0;
+/// Inset of the selected result marker inside its row.
+const MARKER_INSET: f32 = 3.0;
+/// Radius of the selected result marker.
+const MARKER_RADIUS: f32 = 1.0;
+/// Stroke width of a hairline divider or focus border.
+const HAIRLINE: f32 = 1.0;
+/// Radius of a hovered or filled surface in the launcher windows.
+const SURFACE_RADIUS: f32 = 4.0;
+/// Stroke width around the selected gallery thumbnail.
+const SELECTED_STROKE: f32 = 1.5;
+/// Horizontal padding inside the search text field.
+const SEARCH_FIELD_PAD_X: i8 = 2;
+/// Padding inside the shortcut editor panel.
+const EDITOR_PADDING: i8 = 10;
+/// Tight gap between a favorite row and the next.
+const GAP_XS: f32 = 3.0;
+/// Small gap between controls in a launcher window.
+const GAP_SM: f32 = 6.0;
+/// Gap between sections of a launcher window.
+const GAP_MD: f32 = 8.0;
+/// Larger gap between a launcher window's sections.
+const GAP_LG: f32 = 10.0;
+/// Gap before the action button of a launcher error dialog.
+const GAP_XL: f32 = 16.0;
+/// Gap above an empty-state message or panel action.
+const GAP_XXL: f32 = 24.0;
+/// Horizontal room kept for a favorite's name in settings.
+const FAVORITE_NAME_ROOM: f32 = 200.0;
+/// Width of the gallery capture list column.
+const GALLERY_LIST_W: f32 = 184.0;
+/// Width of a gallery capture row.
+const GALLERY_ROW_W: f32 = 172.0;
+/// Height of a gallery capture row and its scroll stride.
+const GALLERY_ROW_H: f32 = 106.0;
+/// Gap between a gallery row's edge and its thumbnail.
+const THUMB_PAD: f32 = 6.0;
+/// Width of a gallery thumbnail.
+const THUMB_W: f32 = 160.0;
+/// Height of a gallery thumbnail.
+const THUMB_H: f32 = 90.0;
+/// Width of the snapshot gallery window.
+const GALLERY_W: f32 = 880.0;
+/// Height of the snapshot gallery window.
+const GALLERY_H: f32 = 560.0;
+/// Width of the snapshot gallery error dialog.
+const GALLERY_ERROR_W: f32 = 680.0;
+/// Height of the snapshot gallery error dialog.
+const GALLERY_ERROR_H: f32 = 260.0;
+/// Width of the Quick Launcher settings window.
+const SETTINGS_W: f32 = 680.0;
+/// Height of the Quick Launcher settings window.
+const SETTINGS_H: f32 = 560.0;
+/// Width of a shortcut modifier button.
+const MODIFIER_W: f32 = 50.0;
+/// Width of the activation shortcut button.
+const ACTIVATION_W: f32 = 170.0;
+/// Width of a favorite's shortcut button.
+const SHORTCUT_W: f32 = 118.0;
 
 /// UI state of the launcher windows (in `DialogState`).
 #[derive(Clone, Debug, Default)]
@@ -228,15 +304,16 @@ pub fn show_launcher(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
 
     let id = egui::Id::unique("quick-launcher");
     let width = LAUNCHER_WIDTH.min((ctx.content_rect().width() - 16.0).max(280.0));
-    let area = egui::Modal::default_area(id).anchor(Align2::CENTER_CENTER, vec2(0.0, -32.0));
+    let area = egui::Modal::default_area(id).anchor(Align2::CENTER_CENTER, vec2(0.0, LAUNCHER_OFFSET_Y));
     let response = egui::Modal::new(id)
         .area(area)
         .backdrop_color(Color32::TRANSPARENT)
-        .frame(egui::Frame::window(&ctx.style_of(ctx.theme())).fill(t.panel_bg).stroke(Stroke::new(1.0, t.separator)).inner_margin(egui::Margin::same(0)))
+        .frame(egui::Frame::window(&ctx.style_of(ctx.theme())).fill(t.panel_bg).stroke(Stroke::new(HAIRLINE, t.separator)).inner_margin(egui::Margin::same(0)))
         .show(ctx, |ui| {
             ui.set_width(width);
+            // design: allow[style-mutation](the launcher packs its bar and rows with no item gaps)
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let (bar_rect, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
+            let (bar_rect, _) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::hover());
             let mut bar = BarView { t, has_selection, q: &mut q, want_search_focus: focus_on_open || return_to_search, focus_on_open: &mut focus_on_open };
             draw_bar(app, ui, bar_rect, &mut bar, &mut action);
 
@@ -310,7 +387,7 @@ fn draw_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, view: &mut 
 
     if has_selection {
         let search_rect = Rect::from_min_max(pos2(rect.min.x + 10.0, rect.min.y + 7.0), pos2(icons_start - 8.0, rect.max.y - 7.0));
-        icons::paint(&p, Rect::from_center_size(pos2(search_rect.min.x + 9.0, search_rect.center().y), vec2(18.0, 18.0)), Icon::Search, t.text_dim);
+        icons::paint(&p, Rect::from_center_size(pos2(search_rect.min.x + 9.0, search_rect.center().y), vec2(SMALL_ICON, SMALL_ICON)), Icon::Search, t.text_dim);
         // The search text, the search icon, the tool buttons and the logo all share the bar's
         // vertical centre line (28 px tall boxes, 9 px above and below).
         let field_rect = Rect::from_min_max(pos2(search_rect.min.x + 28.0, rect.center().y - 14.0), pos2(search_rect.max.x, rect.center().y + 14.0));
@@ -323,7 +400,7 @@ fn draw_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, view: &mut 
             .font(Tokens::ui(15.0))
             .desired_width(field_rect.width())
             .align(Align2::LEFT_CENTER)
-            .margin(egui::Margin::symmetric(2, 0));
+            .margin(egui::Margin::symmetric(SEARCH_FIELD_PAD_X, 0));
         let resp = ui.put(field_rect, edit);
         ctx.accesskit_node_builder(resp.id, |node| node.set_label(hint));
         if *want_search_focus && ui.is_visible() {
@@ -346,7 +423,7 @@ fn draw_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, view: &mut 
         let resp = widgets::icon_button(ui, r, *icon, false, t, egui::Id::unique(*auto_id));
         let transl = tr(label);
         a11y::button(&resp, transl, true);
-        let resp = resp.on_hover_text(transl);
+        let resp = resp.on_hover_text(transl); // design: allow[tooltip/stock](the launcher toolbar icon carries its translated label as the tooltip)
         app.auto.add_response(auto_id, &resp, label);
         let keyed = resp.has_focus() && ctx.input(|inp| inp.key_pressed(egui::Key::Enter) || inp.key_pressed(egui::Key::Space));
         if keyed {
@@ -364,9 +441,9 @@ fn draw_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, view: &mut 
 }
 
 fn draw_no_layer(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, t: &Tokens) {
-    let (line_rect, _) = ui.allocate_exact_size(vec2(bar_rect.width(), 1.0), Sense::hover());
-    ui.painter().hline(line_rect.x_range(), line_rect.center().y, Stroke::new(1.0, t.separator));
-    let (msg_rect, resp) = ui.allocate_exact_size(vec2(bar_rect.width(), 38.0), Sense::hover());
+    let (line_rect, _) = ui.allocate_exact_size(vec2(bar_rect.width(), HAIRLINE), Sense::hover());
+    ui.painter().hline(line_rect.x_range(), line_rect.center().y, Stroke::new(HAIRLINE, t.separator));
+    let (msg_rect, resp) = ui.allocate_exact_size(vec2(bar_rect.width(), NO_LAYER_H), Sense::hover());
     ui.painter().rect_filled(msg_rect, 0.0, t.field_bg);
     ui.painter().text(pos2(msg_rect.min.x + 16.0, msg_rect.center().y), Align2::LEFT_CENTER, tr("No layer is selected."), Tokens::ui(14.0), t.text_dim);
     a11y::role_name(&resp, egui::accesskit::Role::Label, tr("No layer is selected."));
@@ -390,8 +467,8 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
         (*t, *favorites_only, *sel, *focus_result, *result_key_filter, *scroll_generation);
     let hits: &[Hit] = hits;
     let ctx = ui.ctx().clone();
-    let (line_rect, _) = ui.allocate_exact_size(vec2(bar_rect.width(), 1.0), Sense::hover());
-    ui.painter().hline(line_rect.x_range(), line_rect.center().y, Stroke::new(1.0, t.separator));
+    let (line_rect, _) = ui.allocate_exact_size(vec2(bar_rect.width(), HAIRLINE), Sense::hover());
+    ui.painter().hline(line_rect.x_range(), line_rect.center().y, Stroke::new(HAIRLINE, t.separator));
 
     if hits.is_empty() {
         let msg = if !favorites_only {
@@ -401,7 +478,7 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
         } else {
             tr("No favorites apply to the selected layer. Type to search compatible items.")
         };
-        let (r, _) = ui.allocate_exact_size(vec2(bar_rect.width(), 46.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(bar_rect.width(), BAR_H), Sense::hover());
         ui.painter().text(pos2(r.min.x + 24.0, r.center().y), Align2::LEFT_CENTER, msg, Tokens::ui(13.0), t.text_dim);
         return;
     }
@@ -429,13 +506,14 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             ui.set_width(bar_rect.width());
+            // design: allow[style-mutation](the launcher packs its bar and rows with no item gaps)
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let p = ui.painter().clone();
             let mut last_section = String::new();
             for (i, hit) in hits.iter().enumerate() {
                 let (group, dot) = section_info(hit);
                 if group != last_section {
-                    let (hr, _) = ui.allocate_exact_size(vec2(bar_rect.width(), 22.0), Sense::hover());
+                    let (hr, _) = ui.allocate_exact_size(vec2(bar_rect.width(), COMPACT_H), Sense::hover());
                     p.circle_filled(pos2(hr.min.x + 17.0, hr.center().y), 3.5, dot);
                     let label = if group == "effects" { tr("Effects") } else { tr("Presets") };
                     p.text(pos2(hr.min.x + 28.0, hr.center().y), Align2::LEFT_CENTER, label, Tokens::ui(11.0), t.text_dim);
@@ -458,11 +536,11 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
                     p.rect_filled(row_rect, 0.0, if selected { t.row_selected } else { t.hover });
                 }
                 if selected {
-                    let marker = Rect::from_min_size(row_rect.min + vec2(0.0, 3.0), vec2(3.0, row_rect.height() - 6.0));
-                    p.rect_filled(marker, 1.0, t.accent);
+                    let marker = Rect::from_min_size(row_rect.min + vec2(0.0, MARKER_INSET), vec2(MARKER_INSET, row_rect.height() - MARKER_INSET * 2.0));
+                    p.rect_filled(marker, MARKER_RADIUS, t.accent);
                 }
                 let name = hit_display_name(hit);
-                let star_rect = Rect::from_center_size(pos2(row_rect.max.x - 20.0, row_rect.center().y), vec2(24.0, 24.0));
+                let star_rect = Rect::from_center_size(pos2(row_rect.max.x - 20.0, row_rect.center().y), vec2(STAR_BOX, STAR_BOX));
                 let text_right = star_rect.min.x - 8.0;
                 if hit.favorite && !hit.shortcut.is_empty() {
                     p.text(
@@ -477,7 +555,7 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
                 widgets::text_fit(&p, pos2(row_rect.min.x + 24.0, row_rect.center().y), Align2::LEFT_CENTER, &name, Tokens::ui(13.0), max_text_w, t.text);
 
                 if resp.has_focus() {
-                    p.rect_stroke(row_rect.shrink(0.5), 0.0, Stroke::new(1.0, t.text), StrokeKind::Inside);
+                    p.rect_stroke(row_rect.shrink(0.5), 0.0, Stroke::new(HAIRLINE, t.text), StrokeKind::Inside);
                 }
                 let label = format!("{name}, {}", hit.category);
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label));
@@ -487,7 +565,7 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
                 let star_resp = ui.interact(star_rect, egui::Id::unique("quick-launcher-star").with(i), Sense::click());
                 let gold = Color32::from_rgb(0xe8, 0xc0, 0x40);
                 if star_resp.hovered() {
-                    p.rect_filled(star_rect, 4.0, t.hover);
+                    p.rect_filled(star_rect, SURFACE_RADIUS, t.hover);
                 }
                 let show = hit.favorite || resp.hovered() || selected || star_resp.has_focus();
                 if show {
@@ -526,7 +604,7 @@ fn draw_results(app: &mut EffectcraftApp, ui: &mut egui::Ui, bar_rect: Rect, vie
                 }
             }
             // A little breathing room under the last row, clear of the rounded bottom corners.
-            ui.add_space(4.0);
+            ui.add_space(t.gap);
         });
     app.auto.add("launcher.results", results.inner_rect, "Results");
 }
@@ -603,14 +681,14 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
     };
     if let Some(error) = load_error {
         let mut close_error = false;
-        super::dialogs::modal_fit(ctx, "Snapshots", vec2(680.0, 260.0), t, |ui, _| {
+        super::dialogs::modal_fit(ctx, "Snapshots", vec2(GALLERY_ERROR_W, GALLERY_ERROR_H), t, |ui, _| {
             ui.label(egui::RichText::new(tr("Snapshots could not be loaded.")).strong());
-            ui.add_space(6.0);
+            ui.add_space(GAP_SM);
             let msg = ui.label(egui::RichText::new(&error).color(t.text_dim));
             app.auto.add_response("launcher.gallery.error", &msg, &error);
-            ui.add_space(4.0);
+            ui.add_space(t.gap);
             ui.label(egui::RichText::new(tr("Fix or remove the snapshot index file, then reopen Snapshots.")).color(t.text_dim).small());
-            ui.add_space(16.0);
+            ui.add_space(GAP_XL);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let r = ui.button(tr("Close"));
                 app.auto.add_response("launcher.gallery.close", &r, "Close");
@@ -670,7 +748,7 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
     let focus_selected = selected_index.is_some() && (focus_list_row || app.dialog_state.launcher.gallery_focus_pending);
     let mut focus_given = false;
 
-    super::dialogs::modal_fit(ctx, "Snapshots", vec2(880.0, 560.0), t, |ui, body_h| {
+    super::dialogs::modal_fit(ctx, "Snapshots", vec2(GALLERY_W, GALLERY_H), t, |ui, body_h| {
         ui.horizontal(|ui| {
             let has_sel = selected_index.is_some();
             let r = ui.add_enabled(has_sel, egui::Button::new(tr("Export")));
@@ -705,17 +783,17 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
         let content_h = (body_h - 78.0).max(120.0);
         ui.allocate_ui_with_layout(vec2(ui.available_width(), content_h), egui::Layout::left_to_right(egui::Align::Min), |ui| {
             // Capture list with thumbnails.
-            ui.allocate_ui_with_layout(vec2(184.0, content_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(184.0);
+            ui.allocate_ui_with_layout(vec2(GALLERY_LIST_W, content_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(GALLERY_LIST_W);
                 if captures.is_empty() {
-                    ui.add_space(8.0);
+                    ui.add_space(GAP_MD);
                     ui.label(egui::RichText::new(tr("No snapshots yet.")).color(t.text_dim).small());
                 }
                 // Only visible rows are built and decoded, so a large gallery does not reload
                 // every thumbnail on each repaint.
                 egui::ScrollArea::vertical().id_salt("launcher-gallery-list").max_height(content_h).auto_shrink([false, false]).show_rows(
                     ui,
-                    106.0,
+                    GALLERY_ROW_H,
                     captures.len(),
                     |ui, range| {
                         // Scroll to a keyboard-selected row even when it is outside the
@@ -724,28 +802,28 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
                             && let Some(sel) = selected_index
                             && !range.contains(&sel)
                         {
-                            let row_h = 106.0 + ui.spacing().item_spacing.y;
+                            let row_h = GALLERY_ROW_H + ui.spacing().item_spacing.y;
                             let top = ui.max_rect().top() + (sel as f32 - range.start as f32) * row_h;
-                            let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), 106.0));
+                            let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), GALLERY_ROW_H));
                             ui.scroll_to_rect(rect, None);
                         }
                         for i in range {
                             let Some(cap) = captures.get(i) else { continue };
                             let is_sel = selected.as_deref() == Some(cap.file.as_str());
-                            let (row_rect, resp) = ui.allocate_exact_size(vec2(172.0, 106.0), Sense::click());
+                            let (row_rect, resp) = ui.allocate_exact_size(vec2(GALLERY_ROW_W, GALLERY_ROW_H), Sense::click());
                             let p = ui.painter();
                             if is_sel || resp.hovered() {
-                                p.rect_filled(row_rect, 4.0, if is_sel { t.row_selected } else { t.hover });
+                                p.rect_filled(row_rect, SURFACE_RADIUS, if is_sel { t.row_selected } else { t.hover });
                             }
-                            let thumb_rect = Rect::from_min_size(row_rect.min + vec2(6.0, 6.0), vec2(160.0, 90.0));
+                            let thumb_rect = Rect::from_min_size(row_rect.min + vec2(THUMB_PAD, THUMB_PAD), vec2(THUMB_W, THUMB_H));
                             let path = std::path::Path::new(&folder).join(&cap.file);
                             if let Some(tex) = texture_for(ctx, &path, "thumb", 160, 90) {
                                 paint_fit(p, &tex, thumb_rect);
                             } else {
-                                p.rect_filled(thumb_rect, 3.0, t.field_bg);
+                                p.rect_filled(thumb_rect, t.radius_sm, t.field_bg);
                             }
                             if is_sel {
-                                p.rect_stroke(thumb_rect.expand(1.0), 3.0, Stroke::new(1.5, t.accent), StrokeKind::Outside);
+                                p.rect_stroke(thumb_rect.expand(HAIRLINE), t.radius_sm, Stroke::new(SELECTED_STROKE, t.accent), StrokeKind::Outside);
                             }
                             let label = format!("{} — {}", cap.comp, cap.created);
                             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, is_sel, &label));
@@ -765,11 +843,11 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
                     },
                 );
             });
-            ui.add_space(10.0);
+            ui.add_space(GAP_LG);
             // Preview and details of the selected capture.
             ui.allocate_ui_with_layout(vec2(ui.available_width(), content_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                 let Some(i) = selected.as_ref().and_then(|f| captures.iter().position(|c| &c.file == f)) else {
-                    ui.add_space(24.0);
+                    ui.add_space(GAP_XXL);
                     ui.label(
                         egui::RichText::new(tr("No snapshots yet. Capture the current frame with the camera button in Quick Launcher.")).color(t.text_dim),
                     );
@@ -795,11 +873,11 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
                     ui.available_width(),
                     t.text,
                 );
-                ui.add_space(24.0);
+                ui.add_space(GAP_XXL);
                 let preview_h = (content_h - 30.0).max(80.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), preview_h), Sense::hover());
                 let p = ui.painter();
-                p.rect_filled(r, 4.0, t.app_bg);
+                p.rect_filled(r, SURFACE_RADIUS, t.app_bg);
                 let path = std::path::Path::new(&folder).join(&cap.file);
                 if let Some(tex) = texture_for(ctx, &path, "preview", 1280, 1280) {
                     let inner = r.shrink(6.0);
@@ -811,7 +889,7 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
                 widgets::text_fit(p, pos2(r.min.x, r.max.y - 6.0), Align2::LEFT_BOTTOM, &meta, Tokens::ui(10.5), r.width(), t.text_faint);
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(GAP_MD);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.button(tr("Close"));
             app.auto.add_response("launcher.gallery.close", &r, "Close");
@@ -894,7 +972,7 @@ fn fit_rect(tex: &egui::TextureHandle, bounds: Rect) -> Rect {
 
 fn paint_fit(p: &egui::Painter, tex: &egui::TextureHandle, bounds: Rect) {
     let r = fit_rect(tex, bounds);
-    p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); // design: allow[raw-colour/const](a white tint leaves the snapshot preview's own colours unchanged)
 }
 
 // ---------------------------------------------------------------- settings
@@ -1053,18 +1131,18 @@ fn shortcut_editor_ui(
             favorites.iter().find(|f| f.index == index).map(|f| format!("{}: {}", tr("Shortcut"), f.name)).unwrap_or_else(|| tr("Shortcut").to_string())
         }
     };
-    egui::Frame::new().fill(t.field_bg).corner_radius(6.0).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+    egui::Frame::new().fill(t.field_bg).corner_radius(t.radius).inner_margin(egui::Margin::same(EDITOR_PADDING)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(title.clone()).strong());
             ui.label(egui::RichText::new(tr("Choose 1 or 2 modifiers and one letter or number.")).color(t.text_dim).small());
         });
-        ui.add_space(6.0);
+        ui.add_space(GAP_SM);
         ui.horizontal(|ui| {
             ui.label(tr("Modifiers:"));
             let labels = modifier_labels();
             let ids = ["ctrl", "win", "alt", "shift"];
             for (i, label) in labels.iter().enumerate() {
-                let r = ui.add(egui::Button::new(*label).selected(draft.mods[i]).min_size(vec2(50.0, 24.0)));
+                let r = ui.add(egui::Button::new(*label).selected(draft.mods[i]).min_size(vec2(MODIFIER_W, CONTROL_H)));
                 a11y::choice_button(&r, label, tr("Shortcut modifier"), draft.mods[i]);
                 app.auto.add_response(&format!("launcher.settings.editor.{}", ids[i]), &r, label);
                 if r.clicked() {
@@ -1072,7 +1150,7 @@ fn shortcut_editor_ui(
                     draft.error = None;
                 }
             }
-            ui.add_space(6.0);
+            ui.add_space(GAP_SM);
             ui.label(tr("Key:"));
             let hint = "A-Z, 0-9";
             let r = ui.add(egui::TextEdit::singleline(&mut draft.key).char_limit(1).desired_width(44.0).align(Align2::CENTER_CENTER).hint_text(hint));
@@ -1086,7 +1164,7 @@ fn shortcut_editor_ui(
                 draft.error = None;
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(t.gap);
         let mods = draft_mods(draft);
         let preview = effectcraft_engine::launcher::normalize_chord(&mods, draft.key.trim()).ok().map(|c| effectcraft_engine::launcher::chord_display(&c));
         match &preview {
@@ -1100,7 +1178,7 @@ fn shortcut_editor_ui(
         if let Some(err) = &draft.error {
             ui.label(egui::RichText::new(err).color(t.warning));
         }
-        ui.add_space(4.0);
+        ui.add_space(t.gap);
         ui.horizontal(|ui| {
             let r = ui.add(egui::Button::new(egui::RichText::new(tr("Save")).strong()).fill(t.accent));
             app.auto.add_response("launcher.settings.editor.save", &r, "Save");
@@ -1181,12 +1259,12 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
 
     let editing_shown = editing.is_some();
     let mut close_editor = false;
-    super::dialogs::modal_fit(ctx, "Quick Launcher Settings", vec2(680.0, 560.0), t, |ui, body_h| {
+    super::dialogs::modal_fit(ctx, "Quick Launcher Settings", vec2(SETTINGS_W, SETTINGS_H), t, |ui, body_h| {
         ui.label(egui::RichText::new(tr("Activation shortcut")).strong());
-        ui.add_space(4.0);
+        ui.add_space(t.gap);
         ui.horizontal(|ui| {
             ui.label(tr("Open Quick Launcher:"));
-            let r = ui.add(egui::Button::new(egui::RichText::new(activation_label.clone()).strong()).min_size(vec2(170.0, 24.0)));
+            let r = ui.add(egui::Button::new(egui::RichText::new(activation_label.clone()).strong()).min_size(vec2(ACTIVATION_W, CONTROL_H)));
             a11y::button(&r, tr("Activation shortcut"), true);
             app.auto.add_response("launcher.settings.activation", &r, "Activation shortcut");
             if r.clicked() {
@@ -1195,7 +1273,7 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
             }
             ui.label(egui::RichText::new(tr("Choose 1 or 2 modifiers and a letter or number.")).color(t.text_dim).small());
         });
-        ui.add_space(6.0);
+        ui.add_space(GAP_SM);
         ui.horizontal(|ui| {
             ui.label(tr("Results shown per search:"));
             let mut n = max_results as u32;
@@ -1207,9 +1285,9 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
             }
             ui.label(egui::RichText::new(tr_args("{}–{} results", &[&min_results, &max_allowed])).color(t.text_dim).small());
         });
-        ui.add_space(10.0);
+        ui.add_space(GAP_LG);
         ui.separator();
-        ui.add_space(8.0);
+        ui.add_space(GAP_MD);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(tr("Favorites and shortcuts")).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1219,21 +1297,21 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
         ui.label(
             egui::RichText::new(tr("Favorites appear first in Quick Launcher searches. Give one a shortcut to apply it directly.")).color(t.text_dim).small(),
         );
-        ui.add_space(6.0);
+        ui.add_space(GAP_SM);
         if let Some(msg) = &message {
             ui.label(egui::RichText::new(msg).color(t.warning));
-            ui.add_space(4.0);
+            ui.add_space(t.gap);
         }
         if let Some(draft) = editing.as_mut() {
             if shortcut_editor_ui(app, ui, draft, &activation, &favorites, t, &mut action) {
                 close_editor = true;
             }
-            ui.add_space(6.0);
+            ui.add_space(GAP_SM);
         }
         let list_h = (body_h - 185.0 - if editing_shown { 142.0 } else { 0.0 }).max(60.0);
         egui::ScrollArea::vertical().id_salt("launcher-settings-favorites").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
             if favorites.is_empty() {
-                ui.add_space(6.0);
+                ui.add_space(GAP_SM);
                 ui.label(
                     egui::RichText::new(tr("No favorites yet. Open Quick Launcher (Ctrl+Space), search for an effect or preset and click its star."))
                         .color(t.text_dim),
@@ -1242,7 +1320,7 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
             for fav in &favorites {
                 ui.horizontal(|ui| {
                     let gold = Color32::from_rgb(0xe8, 0xc0, 0x40);
-                    let (star_r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    let (star_r, _) = ui.allocate_exact_size(vec2(SMALL_ICON, SMALL_ICON), Sense::hover());
                     icons::paint(ui.painter(), star_r, Icon::StarFilled, gold);
                     widgets::text_fit(
                         ui.painter(),
@@ -1253,7 +1331,7 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
                         190.0,
                         t.text,
                     );
-                    ui.add_space(200.0);
+                    ui.add_space(FAVORITE_NAME_ROOM);
                     ui.label(egui::RichText::new(format!("{} · {}", favorite_kind_label(&fav.kind), fav.category)).color(t.text_dim).small());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let r = ui.button(tr("Remove"));
@@ -1262,7 +1340,7 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
                             action = Some(SettingsAction::RemoveFavorite { target: fav.target.clone(), index: fav.index });
                         }
                         let label = if fav.shortcut.is_empty() { tr("Set shortcut").to_string() } else { shortcut_label(&fav.shortcut) };
-                        let r = ui.add(egui::Button::new(label).min_size(vec2(118.0, 22.0)));
+                        let r = ui.add(egui::Button::new(label).min_size(vec2(SHORTCUT_W, COMPACT_H)));
                         a11y::button(&r, &format!("{}: {}", tr("Shortcut"), fav.name), true);
                         app.auto.add_response(&format!("launcher.settings.favorite.{}.shortcut", fav.index), &r, &format!("Shortcut: {}", fav.name));
                         if r.clicked() {
@@ -1271,12 +1349,12 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
                         }
                     });
                 });
-                ui.add_space(3.0);
+                ui.add_space(GAP_XS);
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(GAP_MD);
         ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(GAP_SM);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.button(tr("Close"));
             app.auto.add_response("launcher.settings.close", &r, "Close");

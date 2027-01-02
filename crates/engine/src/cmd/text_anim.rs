@@ -493,34 +493,45 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
     apply_with_merge(s, p, None)
 }
 
-/// `layer.applyTextPreset` with an optional undo merge key: Quick Launcher applies one preset
-/// to several text layers under one key so one Undo reverts all of them.
-pub(crate) fn apply_with_merge(s: &mut Session, p: &Value, merge: Option<&str>) -> Result<Value> {
-    const C: &str = "layer.applyTextPreset";
-    let (cid, lid) = layer_p(s, p, C)?;
-    let want = str_p(p, "preset").ok_or_else(|| bad(C, "`preset` id or name required"))?.to_string();
-    let preset = presets()
+/// Per-layer state computed before editing, so every layer is validated before the first edit.
+struct PreparedTextPreset {
+    compose_source_expr: Option<String>,
+    cursor_bindings: Option<CursorBindings>,
+    prior_paint: Vec<(&'static str, Property)>,
+    preserve_disabled_source_expr: bool,
+}
+
+fn find_preset(cmd: &str, want: &str) -> Result<&'static Value> {
+    presets()
         .iter()
-        .find(|x| x.get("id").and_then(Value::as_str) == Some(&want) || x.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(&want)))
-        .ok_or_else(|| bad(C, format!("no preset {want}")))?;
-    let name = preset.get("name").and_then(Value::as_str).unwrap_or("Preset").to_string();
-    let layer = s.project.comp(cid).and_then(|comp| comp.layer(lid)).ok_or_else(|| bad(C, "no layer"))?;
+        .find(|x| x.get("id").and_then(Value::as_str) == Some(want) || x.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(want)))
+        .ok_or_else(|| bad(cmd, format!("no preset {want}")))
+}
+
+fn prepare_text_preset(
+    s: &Session,
+    cid: effectcraft_project::ItemId,
+    lid: effectcraft_project::LayerId,
+    preset: &Value,
+    cmd: &str,
+) -> Result<PreparedTextPreset> {
+    let layer = s.project.comp(cid).and_then(|comp| comp.layer(lid)).ok_or_else(|| bad(cmd, "no layer"))?;
     let source_expr = layer.props.prop("text/sourceText").and_then(|prop| prop.expr.as_ref()).filter(|expr| !expr.text.trim().is_empty()).cloned();
     let cursor_preset = preset.get("id").and_then(Value::as_str) == Some("typewriterCursor");
     let source_body = preset.get("expr").and_then(|expr| expr.get("text/sourceText")).and_then(Value::as_str);
     let prior_cursor = if cursor_preset { source_expr.as_ref().and_then(|expr| composed_cursor_source(&expr.text)) } else { None };
     let prior_cursor = match prior_cursor {
         Some(CursorComposition::Bound { original, bindings }) => {
-            validate_cursor_bindings(layer, &bindings).map_err(|error| bad(C, error))?;
-            let body = source_body.ok_or_else(|| bad(C, "the cursor preset has no Source Text expression"))?;
-            let expected = compose_source_text_expression(body, &original, &bindings).map_err(|error| bad(C, error))?;
+            validate_cursor_bindings(layer, &bindings).map_err(|error| bad(cmd, error))?;
+            let body = source_body.ok_or_else(|| bad(cmd, "the cursor preset has no Source Text expression"))?;
+            let expected = compose_source_text_expression(body, &original, &bindings).map_err(|error| bad(cmd, error))?;
             if source_expr.as_ref().is_some_and(|expr| expr.text != expected) {
-                return Err(bad(C, "the cursor Source Text expression was edited; refusing to overwrite the change"));
+                return Err(bad(cmd, "the cursor Source Text expression was edited; refusing to overwrite the change"));
             }
             Some((original, bindings))
         }
         Some(CursorComposition::Legacy) => {
-            return Err(bad(C, "this legacy cursor expression cannot be safely reapplied; remove it before applying the cursor preset again"));
+            return Err(bad(cmd, "this legacy cursor expression cannot be safely reapplied; remove it before applying the cursor preset again"));
         }
         None => None,
     };
@@ -532,152 +543,203 @@ pub(crate) fn apply_with_merge(s: &mut Session, p: &Value, merge: Option<&str>) 
     } else {
         None
     };
-    let mut cursor_bindings = prior_cursor.map(|(_, bindings)| bindings);
+    let cursor_bindings = prior_cursor.map(|(_, bindings)| bindings);
     // A repeated application binds the cursor's paint to its new Cursor Color animator, which
     // starts from the paint of the animator bound so far, so the user's cursor colour carries over.
     let prior_paint = prior_cursor_paint(layer, cursor_bindings.as_ref());
     let preserve_disabled_source_expr = source_expr.as_ref().is_some_and(|expr| !expr.enabled);
-    let now = s.time();
-    let uids = s.edit(&format!("Apply Text Preset {name}"), merge, |proj, _| {
-        let mut next = proj.next_id;
-        let mut ids = Ids(&mut next);
-        let l = layer_mut(proj, cid, lid)?;
-        let at = l.layer_time(now);
-        let three = per_char_on(l);
-        let anims_json = preset.get("animators").and_then(Value::as_array).cloned().unwrap_or_default();
-        let anims = l.props.group_mut("text/animators").ok_or_else(|| bad(C, "not a text layer"))?;
-        let mut uids = Vec::new();
-        let mut expr_animator_names = Vec::new();
-        for a in &anims_json {
-            let base_name = a.get("name").and_then(Value::as_str).unwrap_or("Animator");
-            let mut aname = base_name.to_string();
-            if preset.get("expr").is_some() && animator_name_taken(anims, &aname) {
-                let mut suffix = 2;
-                loop {
-                    let candidate = format!("{base_name} {suffix}");
-                    if !animator_name_taken(anims, &candidate) {
-                        aname = candidate;
-                        break;
-                    }
-                    suffix += 1;
+    Ok(PreparedTextPreset { compose_source_expr, cursor_bindings, prior_paint, preserve_disabled_source_expr })
+}
+
+fn apply_prepared(
+    proj: &mut effectcraft_project::Project,
+    cid: effectcraft_project::ItemId,
+    lid: effectcraft_project::LayerId,
+    preset: &Value,
+    now: Tick,
+    prepared: PreparedTextPreset,
+    cmd: &str,
+) -> Result<(Vec<u64>, bool)> {
+    let PreparedTextPreset { compose_source_expr, cursor_bindings, prior_paint, preserve_disabled_source_expr } = prepared;
+    let mut cursor_bindings = cursor_bindings;
+    let cursor_preset = preset.get("id").and_then(Value::as_str) == Some("typewriterCursor");
+    let mut next = proj.next_id;
+    let mut ids = Ids(&mut next);
+    let l = layer_mut(proj, cid, lid)?;
+    let at = l.layer_time(now);
+    let three = per_char_on(l);
+    let anims_json = preset.get("animators").and_then(Value::as_array).cloned().unwrap_or_default();
+    let anims = l.props.group_mut("text/animators").ok_or_else(|| bad(cmd, "not a text layer"))?;
+    let mut uids = Vec::new();
+    let mut expr_animator_names = Vec::new();
+    for a in &anims_json {
+        let base_name = a.get("name").and_then(Value::as_str).unwrap_or("Animator");
+        let mut aname = base_name.to_string();
+        if preset.get("expr").is_some() && animator_name_taken(anims, &aname) {
+            let mut suffix = 2;
+            loop {
+                let candidate = format!("{base_name} {suffix}");
+                if !animator_name_taken(anims, &candidate) {
+                    aname = candidate;
+                    break;
                 }
-                if !(cursor_preset && base_name == "Typewriter Cursor") {
-                    expr_animator_names.push((base_name.to_string(), aname.clone()));
-                }
+                suffix += 1;
             }
-            let mut g = build::text_animator(&mut ids, &aname, vec![]);
-            let ease = a.get("ease").and_then(Value::as_bool).unwrap_or(false);
-            if let Some(Value::Object(props)) = a.get("properties") {
-                for (m, v) in props {
-                    add_props(&mut ids, &mut g, m, three);
-                    let keys = a.get("keys").and_then(|k| k.get(m));
-                    if let Some(pg) = g.sub_mut("properties") {
-                        set_path(pg, m, v, keys, at, ease);
-                    }
-                }
-                if cursor_preset && base_name == "Cursor Color" {
-                    let paint = ids
-                        .prop("cursorPaint", "Cursor Paint", KV::Enum(0))
-                        .with_ui(ParamUi::Popup { options: vec!["Fill".into(), "Stroke".into(), "Fill and Stroke".into()] });
-                    let width = ids.prop("cursorStrokeWidth", "Cursor Stroke Width", KV::Scalar(2.0)).with_ui(ParamUi::Pixels);
-                    if let Some(properties) = g.sub_mut("properties") {
-                        properties.children.push(paint.into());
-                        properties.children.push(width.into());
-                    }
-                    carry_cursor_paint(&mut g, &prior_paint);
-                }
+            if !(cursor_preset && base_name == "Typewriter Cursor") {
+                expr_animator_names.push((base_name.to_string(), aname.clone()));
             }
-            for (i, sj) in a.get("selectors").and_then(Value::as_array).cloned().unwrap_or_default().iter().enumerate() {
-                let kind = sj.get("kind").and_then(Value::as_str).unwrap_or("range");
-                let Some(sels) = g.sub_mut("selectors") else { continue };
-                if !(i == 0 && kind == "range") {
-                    let label = match kind {
-                        "wiggly" => "Wiggly Selector 1",
-                        "expression" => "Expression Selector 1",
-                        _ => "Range Selector 2",
-                    };
-                    if let Some(sg) = build::text_selector(&mut ids, kind, label) {
-                        sels.children.push(sg.into());
-                    }
-                }
-                let Some(Node::Group(sel)) = sels.children.last_mut() else { continue };
-                let ease = sj.get("ease").and_then(Value::as_bool).unwrap_or(false);
-                if let Some(Value::Object(set)) = sj.get("set") {
-                    for (path, v) in set {
-                        set_path(sel, path, v, None, at, ease);
-                    }
-                }
-                if let Some(Value::Object(keys)) = sj.get("keys") {
-                    for (path, list) in keys {
-                        let cur = sel.prop(path).map(|p| p.value.clone());
-                        if let Some(cur) = cur {
-                            let v = serde_json::to_value(cur.components().first().copied().unwrap_or(0.0)).unwrap_or_default();
-                            set_path(sel, path, &v, Some(list), at, ease);
-                        }
-                    }
-                }
-            }
-            if cursor_preset && base_name == "Typewriter Cursor" {
-                let start_uid =
-                    g.prop("selectors/rangeSelector/start").map(|property| property.uid).ok_or_else(|| bad(C, "cursor animator has no range start"))?;
-                cursor_bindings.get_or_insert_with(|| CursorBindings {
-                    progress: Vec::new(),
-                    paint: CursorPaintBinding { name: String::new(), paint_uid: 0, fill_uid: 0, stroke_uid: 0, stroke_width_uid: 0 },
-                });
-                if let Some(bindings) = cursor_bindings.as_mut() {
-                    bindings.progress.push(CursorProgressBinding { name: aname.clone(), start_uid });
+        }
+        let mut g = build::text_animator(&mut ids, &aname, vec![]);
+        let ease = a.get("ease").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(Value::Object(props)) = a.get("properties") {
+            for (m, v) in props {
+                add_props(&mut ids, &mut g, m, three);
+                let keys = a.get("keys").and_then(|k| k.get(m));
+                if let Some(pg) = g.sub_mut("properties") {
+                    set_path(pg, m, v, keys, at, ease);
                 }
             }
             if cursor_preset && base_name == "Cursor Color" {
-                let prop_uid = |path| g.prop(path).map(|property| property.uid).ok_or_else(|| bad(C, format!("cursor paint animator has no {path} property")));
-                cursor_bindings.get_or_insert_with(|| CursorBindings {
-                    progress: Vec::new(),
-                    paint: CursorPaintBinding { name: String::new(), paint_uid: 0, fill_uid: 0, stroke_uid: 0, stroke_width_uid: 0 },
-                });
-                if let Some(bindings) = cursor_bindings.as_mut() {
-                    bindings.paint = CursorPaintBinding {
-                        name: aname.clone(),
-                        paint_uid: prop_uid("properties/cursorPaint")?,
-                        fill_uid: prop_uid("properties/fillColor")?,
-                        stroke_uid: prop_uid("properties/strokeColor")?,
-                        stroke_width_uid: prop_uid("properties/cursorStrokeWidth")?,
-                    };
+                let paint = ids
+                    .prop("cursorPaint", "Cursor Paint", KV::Enum(0))
+                    .with_ui(ParamUi::Popup { options: vec!["Fill".into(), "Stroke".into(), "Fill and Stroke".into()] });
+                let width = ids.prop("cursorStrokeWidth", "Cursor Stroke Width", KV::Scalar(2.0)).with_ui(ParamUi::Pixels);
+                if let Some(properties) = g.sub_mut("properties") {
+                    properties.children.push(paint.into());
+                    properties.children.push(width.into());
+                }
+                carry_cursor_paint(&mut g, &prior_paint);
+            }
+        }
+        for (i, sj) in a.get("selectors").and_then(Value::as_array).cloned().unwrap_or_default().iter().enumerate() {
+            let kind = sj.get("kind").and_then(Value::as_str).unwrap_or("range");
+            let Some(sels) = g.sub_mut("selectors") else { continue };
+            if !(i == 0 && kind == "range") {
+                let label = match kind {
+                    "wiggly" => "Wiggly Selector 1",
+                    "expression" => "Expression Selector 1",
+                    _ => "Range Selector 2",
+                };
+                if let Some(sg) = build::text_selector(&mut ids, kind, label) {
+                    sels.children.push(sg.into());
                 }
             }
-            uids.push(g.uid);
-            anims.children.push(g.into());
+            let Some(Node::Group(sel)) = sels.children.last_mut() else { continue };
+            let ease = sj.get("ease").and_then(Value::as_bool).unwrap_or(false);
+            if let Some(Value::Object(set)) = sj.get("set") {
+                for (path, v) in set {
+                    set_path(sel, path, v, None, at, ease);
+                }
+            }
+            if let Some(Value::Object(keys)) = sj.get("keys") {
+                for (path, list) in keys {
+                    let cur = sel.prop(path).map(|p| p.value.clone());
+                    if let Some(cur) = cur {
+                        let v = serde_json::to_value(cur.components().first().copied().unwrap_or(0.0)).unwrap_or_default();
+                        set_path(sel, path, &v, Some(list), at, ease);
+                    }
+                }
+            }
         }
-        if let Some(Value::Object(exprs)) = preset.get("expr") {
-            for (path, text) in exprs {
-                if let Some(mut body) = text.as_str().filter(|t| !t.trim().is_empty()).map(str::to_string)
-                    && let Some(pr) = l.props.prop_mut(path)
-                    && !pr.static_only
+        if cursor_preset && base_name == "Typewriter Cursor" {
+            let start_uid =
+                g.prop("selectors/rangeSelector/start").map(|property| property.uid).ok_or_else(|| bad(cmd, "cursor animator has no range start"))?;
+            cursor_bindings.get_or_insert_with(|| CursorBindings {
+                progress: Vec::new(),
+                paint: CursorPaintBinding { name: String::new(), paint_uid: 0, fill_uid: 0, stroke_uid: 0, stroke_width_uid: 0 },
+            });
+            if let Some(bindings) = cursor_bindings.as_mut() {
+                bindings.progress.push(CursorProgressBinding { name: aname.clone(), start_uid });
+            }
+        }
+        if cursor_preset && base_name == "Cursor Color" {
+            let prop_uid = |path| g.prop(path).map(|property| property.uid).ok_or_else(|| bad(cmd, format!("cursor paint animator has no {path} property")));
+            cursor_bindings.get_or_insert_with(|| CursorBindings {
+                progress: Vec::new(),
+                paint: CursorPaintBinding { name: String::new(), paint_uid: 0, fill_uid: 0, stroke_uid: 0, stroke_width_uid: 0 },
+            });
+            if let Some(bindings) = cursor_bindings.as_mut() {
+                bindings.paint = CursorPaintBinding {
+                    name: aname.clone(),
+                    paint_uid: prop_uid("properties/cursorPaint")?,
+                    fill_uid: prop_uid("properties/fillColor")?,
+                    stroke_uid: prop_uid("properties/strokeColor")?,
+                    stroke_width_uid: prop_uid("properties/cursorStrokeWidth")?,
+                };
+            }
+        }
+        uids.push(g.uid);
+        anims.children.push(g.into());
+    }
+    if let Some(Value::Object(exprs)) = preset.get("expr") {
+        for (path, text) in exprs {
+            if let Some(mut body) = text.as_str().filter(|t| !t.trim().is_empty()).map(str::to_string)
+                && let Some(pr) = l.props.prop_mut(path)
+                && !pr.static_only
+            {
+                if path == "text/sourceText" && preserve_disabled_source_expr && !cursor_preset {
+                    continue;
+                }
+                for (base_name, unique_name) in &expr_animator_names {
+                    body = body.replace(&format!("\"{base_name}\""), &format!("\"{unique_name}\""));
+                }
+                if path == "text/sourceText"
+                    && cursor_preset
+                    && let Some(existing) = compose_source_expr.as_ref()
+                    && let Some(bindings) = cursor_bindings.as_ref()
                 {
-                    if path == "text/sourceText" && preserve_disabled_source_expr && !cursor_preset {
-                        continue;
-                    }
-                    for (base_name, unique_name) in &expr_animator_names {
-                        body = body.replace(&format!("\"{base_name}\""), &format!("\"{unique_name}\""));
-                    }
-                    if path == "text/sourceText"
-                        && cursor_preset
-                        && let Some(existing) = compose_source_expr.as_ref()
-                        && let Some(bindings) = cursor_bindings.as_ref()
-                    {
-                        body = compose_source_text_expression(&body, existing, bindings).map_err(|error| bad(C, error))?;
-                    }
-                    pr.expr = Some(Expression { text: body, enabled: !(path == "text/sourceText" && preserve_disabled_source_expr) });
+                    body = compose_source_text_expression(&body, existing, bindings).map_err(|error| bad(cmd, error))?;
                 }
+                pr.expr = Some(Expression { text: body, enabled: !(path == "text/sourceText" && preserve_disabled_source_expr) });
             }
         }
-        proj.next_id = next;
-        Ok(uids)
-    })?;
+    }
+    proj.next_id = next;
+    Ok((uids, cursor_preset && preserve_disabled_source_expr))
+}
+
+fn text_preset_result(uids: Vec<u64>, warn_cursor_expression: bool) -> Value {
     let mut result = json!({"animators": uids});
-    if cursor_preset && preserve_disabled_source_expr {
+    if warn_cursor_expression {
         result["warnings"] = json!(["The blinking cursor expression was added, but the Source Text expression is disabled. Enable it for the cursor to work."]);
     }
-    Ok(result)
+    result
+}
+
+/// `layer.applyTextPreset` with an optional undo merge key: Quick Launcher applies one preset
+/// to several text layers under one key so one Undo reverts all of them.
+pub(crate) fn apply_with_merge(s: &mut Session, p: &Value, merge: Option<&str>) -> Result<Value> {
+    const C: &str = "layer.applyTextPreset";
+    let (cid, lid) = layer_p(s, p, C)?;
+    let want = str_p(p, "preset").ok_or_else(|| bad(C, "`preset` id or name required"))?.to_string();
+    let preset = find_preset(C, &want)?;
+    let name = preset.get("name").and_then(Value::as_str).unwrap_or("Preset").to_string();
+    let prepared = prepare_text_preset(s, cid, lid, preset, C)?;
+    let now = s.time();
+    let (uids, warning) = s.edit(&format!("Apply Text Preset {name}"), merge, |proj, _| apply_prepared(proj, cid, lid, preset, now, prepared, C))?;
+    Ok(text_preset_result(uids, warning))
+}
+
+/// Apply one text preset to several text layers in a single edit: every layer is validated
+/// before the first change, and any failure inside the edit rolls all layers back together.
+pub(crate) fn apply_many_with_merge(s: &mut Session, cid: effectcraft_project::ItemId, layers: &[u64], want: &str, merge: Option<&str>) -> Result<Vec<Value>> {
+    const C: &str = "layer.applyTextPreset";
+    let preset = find_preset(C, want)?;
+    let name = preset.get("name").and_then(Value::as_str).unwrap_or("Preset").to_string();
+    let mut prepared = Vec::with_capacity(layers.len());
+    for &lid in layers {
+        let lid = effectcraft_project::LayerId(lid);
+        prepared.push((lid, prepare_text_preset(s, cid, lid, preset, C)?));
+    }
+    let now = s.time();
+    s.edit(&format!("Apply Text Preset {name}"), merge, |proj, _| {
+        let mut out = Vec::with_capacity(prepared.len());
+        for (lid, item) in prepared {
+            let (uids, warning) = apply_prepared(proj, cid, lid, preset, now, item, C)?;
+            out.push(text_preset_result(uids, warning));
+        }
+        Ok(out)
+    })
 }
 
 fn list_presets(_: &mut Session, _: &Value) -> Result<Value> {

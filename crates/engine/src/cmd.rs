@@ -179,7 +179,7 @@ pub(crate) use params::{
 pub use params::{inexact_decimal_hint, match_path_of, whole_i64, whole_u64};
 pub use prop::key_comp_time;
 pub use schema::{accepted_params, check_params, params_schema};
-pub(crate) use text_anim::apply_with_merge as apply_text_preset_with_merge;
+pub(crate) use text_anim::apply_many_with_merge as apply_text_preset_many;
 
 pub fn command_specs() -> &'static [CommandSpec] {
     static SPECS: OnceLock<Vec<CommandSpec>> = OnceLock::new();

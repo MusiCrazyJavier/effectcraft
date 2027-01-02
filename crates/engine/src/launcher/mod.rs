@@ -103,6 +103,12 @@ pub fn parse_chord(chord: &str) -> Option<(Vec<&'static str>, String)> {
     Some((out, key))
 }
 
+/// A stored shortcut normalized to the canonical chord, or `None` when it is not a valid
+/// launcher shortcut (for example a legacy shortcut kept from an older settings file).
+fn normalized_shortcut(chord: &str) -> Option<String> {
+    parse_chord(chord).and_then(|(mods, key)| normalize_chord(&mods, &key).ok())
+}
+
 /// The shortcut as shown in English/platform notation: on macOS `Win` is shown as `Cmd`.
 pub fn chord_display(chord: &str) -> String {
     let Some((mods, key)) = parse_chord(chord) else { return chord.to_string() };
@@ -226,11 +232,17 @@ impl Settings {
     pub fn set_activation(&mut self, keys: &str) -> std::result::Result<String, String> {
         let (mods, key) = parse_chord(keys).ok_or_else(|| format!("`{keys}` is not a shortcut with two or three keys"))?;
         let normalized = normalize_chord(&mods, &key)?;
-        if self.shortcuts().any(|(_, f)| parse_chord(&f.shortcut).is_some_and(|(m, k)| normalize_chord(&m, &k).ok().as_deref() == Some(normalized.as_str()))) {
+        if self.shortcuts().any(|(_, f)| normalized_shortcut(&f.shortcut).as_deref() == Some(normalized.as_str())) {
             return Err(format!("{normalized} is already in use by a favorite"));
         }
         self.activation = normalized.clone();
         Ok(normalized)
+    }
+
+    /// Whether the activation shortcut equals a nonempty favorite shortcut.
+    pub fn activation_conflicts_with_favorite(&self) -> bool {
+        let Some(activation) = normalized_shortcut(&self.activation) else { return false };
+        self.shortcuts().any(|(_, f)| normalized_shortcut(&f.shortcut).as_deref() == Some(activation.as_str()))
     }
 
     pub fn favorite_index(&self, target: &Target) -> Option<usize> {
@@ -358,10 +370,7 @@ pub fn apply_target(s: &mut Session, target: &Target, params: &Value) -> Result<
                 return Err(EngineError::Other(format!("{} goes on text layers: select a text layer", text_preset_name(id))));
             }
             let merge = format!("quickLauncher.textPreset.{}", s.revision);
-            let mut out = Vec::new();
-            for l in text {
-                out.push(crate::cmd::apply_text_preset_with_merge(s, &json!({"comp": cid.0, "layer": l, "preset": id}), Some(&merge))?);
-            }
+            let out = crate::cmd::apply_text_preset_many(s, cid, &text, id, Some(&merge))?;
             Ok(json!(out))
         }
     }

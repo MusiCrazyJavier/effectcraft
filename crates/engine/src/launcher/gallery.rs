@@ -4,6 +4,7 @@
 //! composition's full size and frame rate.
 
 use std::collections::HashSet;
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,9 @@ use crate::{EngineError, Result, Session};
 /// Folder name inside the settings folder.
 pub const FOLDER_NAME: &str = "Snapshots";
 const INDEX_FILE: &str = ".index.json";
+/// Cross-process lock file for read-modify-write operations on the gallery index. Kept in place:
+/// unlinking a lock file while another process waits on it lets a later writer lock a new inode.
+const INDEX_LOCK_FILE: &str = ".index.lock";
 /// Longest snapshot file name accepted from a command or produced by `unique_file`.
 pub const MAX_NAME_BYTES: usize = 255;
 /// Largest decoded snapshot accepted for clipboard copy or the gallery preview (RGBA8 bytes).
@@ -60,6 +64,28 @@ pub fn folder(s: &Session) -> PathBuf {
         return dir.join(FOLDER_NAME);
     }
     std::env::temp_dir().join("EffectCraft Snapshots")
+}
+
+/// Serializes index read-modify-write operations across sessions/processes. The OS releases the
+/// lock when the file is closed, including when the process exits or crashes.
+struct GalleryLock {
+    _file: std::fs::File,
+}
+
+impl GalleryLock {
+    fn acquire(dir: &Path) -> Result<GalleryLock> {
+        std::fs::create_dir_all(dir).map_err(|e| EngineError::Other(format!("cannot create the snapshot folder {}: {e}", dir.display())))?;
+        let path = dir.join(INDEX_LOCK_FILE);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| EngineError::Other(format!("cannot open the snapshot index lock {}: {e}", path.display())))?;
+        file.lock().map_err(|e| EngineError::Other(format!("cannot lock the snapshot index: {e}")))?;
+        Ok(GalleryLock { _file: file })
+    }
 }
 
 /// Read the gallery index. A missing index is an empty gallery; an unreadable or malformed one
@@ -208,6 +234,7 @@ pub fn capture(s: &mut Session, comp: Option<effectcraft_project::ItemId>, time:
     let png = crate::cmd::comp_more::encode_png(&rgba, img.width, img.height).map_err(|e| EngineError::Other(format!("PNG encoding failed: {e}")))?;
     let dir = folder(s);
     std::fs::create_dir_all(&dir).map_err(|e| EngineError::Other(format!("cannot create the snapshot folder {}: {e}", dir.display())))?;
+    let _lock = GalleryLock::acquire(&dir)?;
     let mut index = load_index(&dir)?;
     let now_ms = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)).unwrap_or(u64::MAX);
     let (stamp, created) = timestamp(now_ms);
@@ -252,6 +279,7 @@ fn names_param(p: &Value, cmd: &str) -> Result<Vec<String>> {
 pub fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let names = names_param(p, "quickLauncher.deleteCaptures")?;
     let dir = folder(s);
+    let _lock = GalleryLock::acquire(&dir)?;
     let mut index = load_index(&dir)?;
     let indexed: HashSet<&str> = index.captures.iter().map(|c| c.file.as_str()).collect();
     // Validate every name before deleting any file, so one bad name does not leave a partly
@@ -367,4 +395,19 @@ pub fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     s.events.push(crate::Event::CopyImage { width, height, rgba: img.into_raw() });
     s.toast(format!("Copied snapshot to the clipboard ({}×{})", cap.width, cap.height));
     Ok(json!({"name": name, "width": width, "height": height, "time": cap.time}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gallery_lock_blocks_another_writer_until_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = GalleryLock::acquire(dir.path()).unwrap();
+        let probe = OpenOptions::new().read(true).write(true).open(dir.path().join(INDEX_LOCK_FILE)).expect("the lock file stays at its stable path");
+        assert!(matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "a second writer cannot enter while the first holds the lock");
+        drop(held);
+        probe.try_lock().expect("the second writer proceeds after the lock is released");
+    }
 }

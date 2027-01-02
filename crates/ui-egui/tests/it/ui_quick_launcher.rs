@@ -403,3 +403,88 @@ fn an_oversized_snapshot_is_refused_by_the_gallery_preview_before_decoding() {
     assert_eq!(h.state().dialog, Some(Dialog::QuickGallery), "the oversized preview is refused without failing the gallery");
     click(&mut h, "launcher.gallery.close");
 }
+
+#[test]
+fn gallery_shows_index_errors_and_keeps_empty_state_for_an_empty_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(Some(dir.path()), false);
+    key(&mut h, Key::Space, Modifiers::COMMAND);
+    click(&mut h, "launcher.gallery");
+    assert_eq!(h.state().dialog, Some(Dialog::QuickGallery));
+    assert!(h.state().auto.find("launcher.gallery.error").is_none(), "an empty but valid gallery loads normally");
+    click(&mut h, "launcher.gallery.close");
+    assert_eq!(h.state().dialog, None);
+
+    let cap = h.state_mut().session.execute("quickLauncher.capture", json!({})).unwrap();
+    let folder = std::path::PathBuf::from(cap["folder"].as_str().unwrap());
+    std::fs::write(folder.join(".index.json"), "{ not json").unwrap();
+    key(&mut h, Key::Space, Modifiers::COMMAND);
+    click(&mut h, "launcher.gallery");
+    assert_eq!(h.state().dialog, Some(Dialog::QuickGallery));
+    let error = h.state().auto.find("launcher.gallery.error").expect("the gallery shows the index error");
+    assert!(error.label.contains("not valid") || error.label.contains(".index.json"), "recovery detail: {}", error.label);
+    assert!(h.state().auto.find("launcher.gallery.item.0").is_none(), "no empty or stale gallery rows are shown");
+    assert!(h.state().auto.find("launcher.gallery.delete").is_none(), "gallery actions are hidden while loading failed");
+    click(&mut h, "launcher.gallery.close");
+    assert_eq!(h.state().dialog, None);
+}
+
+#[test]
+fn holding_delete_in_the_gallery_does_not_delete_multiple_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(Some(dir.path()), false);
+    h.state_mut().session.execute("quickLauncher.capture", json!({})).unwrap();
+    h.state_mut().session.execute("quickLauncher.capture", json!({})).unwrap();
+    h.run_steps(2);
+    key(&mut h, Key::Space, Modifiers::COMMAND);
+    click(&mut h, "launcher.gallery");
+    assert_eq!(h.state().dialog, Some(Dialog::QuickGallery));
+    let count = |h: &mut Harness<'_, EffectcraftApp>| -> usize {
+        h.state_mut().session.execute("quickLauncher.gallery", json!({})).unwrap()["captures"].as_array().map_or(0, Vec::len)
+    };
+    assert_eq!(count(&mut h), 2);
+    h.input_mut().events.push(Event::Key { key: Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.step();
+    h.run_steps(3);
+    assert_eq!(count(&mut h), 1, "one Delete press removes the selected snapshot");
+    // Egui marks a second press without a release in between as a repeat.
+    h.input_mut().events.push(Event::Key { key: Key::Delete, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.run_steps(3);
+    assert_eq!(count(&mut h), 1, "holding Delete does not remove the next snapshot");
+    h.input_mut().events.push(Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.step();
+    key(&mut h, Key::Delete, Modifiers::NONE);
+    h.run_steps(4);
+    assert_eq!(count(&mut h), 0, "a fresh Delete after releasing works");
+}
+
+#[test]
+fn scriptui_modal_owns_the_gallery_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(Some(dir.path()), false);
+    h.state_mut().session.execute("quickLauncher.capture", json!({})).unwrap();
+    h.run_steps(2);
+    key(&mut h, Key::Space, Modifiers::COMMAND);
+    click(&mut h, "launcher.gallery");
+    assert_eq!(h.state().dialog, Some(Dialog::QuickGallery));
+    let count = |h: &mut Harness<'_, EffectcraftApp>| -> usize {
+        h.state_mut().session.execute("quickLauncher.gallery", json!({})).unwrap()["captures"].as_array().map_or(0, Vec::len)
+    };
+    assert_eq!(count(&mut h), 1);
+    h.state_mut().session.script_ui.windows.push(effectcraft_engine::scriptui::ScriptWindow {
+        id: 9001,
+        title: "Script Dialog".into(),
+        visible: true,
+        modal: true,
+        root: effectcraft_engine::scriptui::Widget { bounds: [0.0, 0.0, 160.0, 100.0], ..Default::default() },
+        ..Default::default()
+    });
+    h.run_steps(2);
+    key(&mut h, Key::Delete, Modifiers::NONE);
+    assert_eq!(count(&mut h), 1, "Delete in a ScriptUI modal does not delete the gallery selection behind it");
+    h.state_mut().session.script_ui.windows.clear();
+    h.run_steps(2);
+    key(&mut h, Key::Delete, Modifiers::NONE);
+    assert_eq!(count(&mut h), 0, "Delete works again once the modal closes");
+}

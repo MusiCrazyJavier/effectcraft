@@ -554,6 +554,16 @@ fn bridge_forwards_to_control_channel() {
 }
 
 #[test]
+fn an_unconfined_bridge_applies_a_launcher_favorite_through_quick_launcher_apply() {
+    let port = fake_app();
+    let mut b = Backend::bridge(&port.to_string(), crate::SignIn::None).unwrap();
+    // The fake app has no favorites: only the direct `quickLauncher.apply` reports this, while
+    // the deferred frontend `app.quickLauncher` would have returned its queued-event object.
+    let err = b.exec("app.quickLauncher", json!({"favorite": 0})).unwrap_err().to_string();
+    assert!(err.contains("no favorite #0"), "the favorite is applied directly, not deferred: {err}");
+}
+
+#[test]
 fn bridge_rejects_non_loopback() {
     assert!(Backend::bridge("10.0.0.1:9877", crate::SignIn::None).is_err());
     assert!(Backend::bridge("localhost:9877", crate::SignIn::None).is_ok());
@@ -3041,6 +3051,14 @@ fn confined_quick_launcher_target_resolution_checks_the_clients_read_roots() {
     })
     .unwrap();
     b.confine(Confinement::new(std::slice::from_ref(&root), &[]).unwrap());
+    for (id, params) in [
+        ("app.quickLauncher", json!({})),
+        ("app.quickLauncher", json!({"query": "gaussian blur"})),
+        ("quickLauncher.openGallery", json!({})),
+        ("quickLauncher.openSettings", json!({})),
+    ] {
+        assert!(b.exec(id, params).is_err(), "`{id}` opens deferred UI under desktop authority while confined");
+    }
     // A favorite that resolves to a user preset outside the client's roots is refused without
     // disclosing the path (the headless session's gate enforces this at execution).
     let err = b.exec("quickLauncher.apply", json!({"favorite": 0})).unwrap_err().to_string();
@@ -3136,12 +3154,16 @@ fn confined_headless_batch_resolves_launcher_selectors_at_execution() {
     let solid = b
         .with_session(|s| {
             s.execute("comp.new", json!({"name": "Main", "width": 64, "height": 36})).unwrap();
-            s.execute("layer.newSolid", json!({"name": "Box", "color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap()
+            let solid = s.execute("layer.newSolid", json!({"name": "Box", "color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
+            s.state.selected_layers.clear();
+            solid
         })
         .unwrap();
     b.confine(Confinement::new(std::slice::from_ref(&root), &[]).unwrap());
     // No layer is selected before the batch: the selection step runs first, then the query
     // resolves against that step's state (not the pre-batch selection).
+    let before = b.exec("quickLauncher.search", json!({"query": "gaussian blur"})).unwrap();
+    assert!(before["hits"].as_array().is_some_and(|h| h.is_empty()), "no selection before the batch: {before}");
     let r = b
         .exec(
             "engine.batch",
@@ -3271,6 +3293,14 @@ fn confined_bridge_search_filters_before_offset_and_preserves_candidates() {
     });
     let mut b = Backend::bridge(&port.to_string(), crate::SignIn::None).unwrap();
     b.confine(Confinement::new(std::slice::from_ref(&root), &[]).unwrap());
+    for (id, params) in [
+        ("app.quickLauncher", json!({})),
+        ("app.quickLauncher", json!({"query": "gaussian blur"})),
+        ("quickLauncher.openGallery", json!({})),
+        ("quickLauncher.openSettings", json!({})),
+    ] {
+        assert!(b.exec(id, params).is_err(), "`{id}` opens deferred UI under desktop authority while confined");
+    }
     // The desktop sees the outside favorite first; the client filters it before applying offset.
     let first = b.exec("quickLauncher.search", json!({"query": "", "limit": 1})).unwrap();
     assert_eq!(first["hits"][0]["target"]["id"], "ec.blur.gaussian", "{first}");

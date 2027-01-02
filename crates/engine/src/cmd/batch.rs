@@ -198,11 +198,17 @@ fn batch(s: &mut Session, p: &Value) -> Result<Value> {
                         if launcher_touched.2 {
                             merged.max_results = launcher_settings.max_results;
                         }
-                        s.launcher = merged.clone();
-                        if merged != latest
-                            && let Err(e) = crate::launcher::store(s)
-                        {
-                            restore_failure = Some(e.to_string());
+                        if merged.activation_conflicts_with_favorite() {
+                            restore_failure =
+                                Some("restoring the activation shortcut conflicts with a favorite shortcut; the latest launcher settings were kept".into());
+                            s.launcher = latest;
+                        } else {
+                            s.launcher = merged.clone();
+                            if merged != latest
+                                && let Err(e) = crate::launcher::store(s)
+                            {
+                                restore_failure = Some(e.to_string());
+                            }
                         }
                     }
                     s.events.truncate(event_mark);

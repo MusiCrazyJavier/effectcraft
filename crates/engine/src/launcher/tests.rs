@@ -246,6 +246,67 @@ impl ConfigStore for FailingConfig {
     }
 }
 
+/// A config store that simulates another session setting a favorite shortcut to the old
+/// activation chord while a batch runs. The external change lands on the rollback's read.
+struct RaceSettingsStore {
+    text: Mutex<Option<String>>,
+    reads: std::sync::atomic::AtomicUsize,
+    inject_at: usize,
+}
+
+impl ConfigStore for RaceSettingsStore {
+    fn read(&self, _: &str) -> Option<String> {
+        let n = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let mut guard = self.text.lock().unwrap();
+        if n == self.inject_at
+            && let Some(text) = guard.as_mut()
+            && let Ok(mut value) = serde_json::from_str::<Value>(text)
+        {
+            value["favorites"][0]["shortcut"] = json!("Alt+Shift+0");
+            *text = serde_json::to_string(&value).unwrap();
+        }
+        guard.clone()
+    }
+    fn write(&self, _: &str, text: &str) -> std::io::Result<()> {
+        *self.text.lock().unwrap() = Some(text.to_string());
+        Ok(())
+    }
+    fn remove(&self, _: &str) -> std::io::Result<()> {
+        *self.text.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_batch_rollback_refuses_to_store_an_activation_favorite_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(Some(dir.path()));
+    s.execute("quickLauncher.favorite", json!({"effect": "ec.blur.gaussian"})).unwrap();
+    s.execute("quickLauncher.setActivation", json!({"keys": "Alt+Shift+0"})).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("launcher.json")).unwrap();
+    let store = Arc::new(RaceSettingsStore {
+        text: Mutex::new(Some(text)),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+        // Batch snapshot (1), step 1 before/set/after (2-4), step 2 before/set (5-6), rollback (7).
+        inject_at: 7,
+    });
+    s.config = Some(store.clone());
+    let r = s.execute(
+        "engine.batch",
+        json!({"steps": [
+            {"command": "quickLauncher.setActivation", "params": {"keys": "Alt+Shift+1"}},
+            {"command": "quickLauncher.setSettings", "params": {"maxResults": 4}}
+        ]}),
+    );
+    let err = r.unwrap_err().to_string();
+    assert!(err.contains("conflict"), "the error reports the incomplete rollback: {err}");
+    assert_eq!(s.launcher.activation, "Alt+Shift+1", "the conflicting activation restore is not applied");
+    let latest = launcher::latest(&s);
+    assert_eq!(latest.activation, "Alt+Shift+1");
+    assert_eq!(latest.favorites[0].shortcut, "Alt+Shift+0");
+    assert!(!latest.activation_conflicts_with_favorite(), "the saved settings keep no activation/favorite collision: {latest:?}");
+}
+
 #[test]
 fn a_failed_settings_write_leaves_the_live_launcher_settings_unchanged() {
     let mut s = session(None);
@@ -325,6 +386,29 @@ fn text_presets_on_several_layers_undo_in_one_step() {
     assert_eq!(animators(&s), 2, "the preset is on both text layers");
     s.execute("edit.undo", json!({})).unwrap();
     assert_eq!(animators(&s), 0, "one Undo removes the preset from every text layer");
+}
+
+#[test]
+fn text_preset_on_several_layers_is_all_or_nothing() {
+    let mut s = session(None);
+    let a = s.execute("layer.newText", json!({"text": "One"})).unwrap()["layer"].as_u64().unwrap();
+    let b = s.execute("layer.newText", json!({"text": "Two"})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("layer.applyTextPreset", json!({"layer": b, "preset": "typewriterCursor"})).unwrap();
+    // Editing the composed Source Text expression makes B refuse to reapply the cursor preset.
+    let cid = s.active_comp_id().unwrap();
+    let layer = std::sync::Arc::make_mut(&mut s.project).comp_mut(cid).unwrap().layer_mut(effectcraft_project::LayerId(b)).unwrap();
+    layer.props.prop_mut("text/sourceText").unwrap().expr.as_mut().unwrap().text.push_str("\n// user edit");
+    let animators = |s: &Session, layer: u64| -> usize {
+        s.active_comp().unwrap().layer(effectcraft_project::LayerId(layer)).unwrap().props.group("text/animators").map_or(0, |g| g.children.len())
+    };
+    let before = (animators(&s, a), animators(&s, b));
+    assert_eq!(before.0, 0);
+    assert!(before.1 > 0, "the cursor preset created animators on the second layer");
+    s.execute("layer.select", json!({"layers": [a, b]})).unwrap();
+    let project = s.project.clone();
+    let err = s.execute("quickLauncher.apply", json!({"textPreset": "typewriterCursor"})).unwrap_err().to_string();
+    assert!(err.contains("edited"), "{err}");
+    assert_eq!(*s.project, *project, "the valid first layer and the rest of the project are unchanged when the second is refused");
 }
 
 #[test]

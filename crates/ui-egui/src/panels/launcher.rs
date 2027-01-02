@@ -580,20 +580,52 @@ enum GalleryAction {
 }
 
 fn timecode_at(time: f64, fps: f64) -> String {
-    let fps = if fps > 0.0 { fps } else { 30.0 };
-    let t = time.max(0.0);
-    let whole = t.floor();
-    let total = whole as i64;
-    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    let frames = (((t - whole) * fps).round() as i64).max(0);
+    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let t = if time.is_finite() { time.max(0.0) } else { 0.0 };
+    let nominal = (fps.round() as i64).max(1);
+    let total_frames = (t * fps).round().max(0.0) as i64;
+    let frames = total_frames % nominal;
+    let total_seconds = total_frames / nominal;
+    let (h, m, s) = (total_seconds / 3600, (total_seconds % 3600) / 60, total_seconds % 60);
     format!("{h:02}:{m:02}:{s:02}:{frames:02}")
 }
 
 /// One frame of the snapshot gallery window.
 pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
-    let val = app.session.execute("quickLauncher.gallery", json!({})).unwrap_or(Value::Null);
-    let folder = val["folder"].as_str().unwrap_or("").to_string();
-    let captures: Vec<Capture> = serde_json::from_value(val["captures"].clone()).unwrap_or_default();
+    let loaded = app.session.execute("quickLauncher.gallery", json!({}));
+    let (folder, captures, load_error) = match loaded {
+        Ok(val) => {
+            let folder = val["folder"].as_str().unwrap_or("").to_string();
+            let captures: Vec<Capture> = serde_json::from_value(val["captures"].clone()).unwrap_or_default();
+            (folder, captures, None)
+        }
+        Err(e) => (String::new(), Vec::new(), Some(e.to_string())),
+    };
+    if let Some(error) = load_error {
+        let mut close_error = false;
+        super::dialogs::modal_fit(ctx, "Snapshots", vec2(680.0, 260.0), t, |ui, _| {
+            ui.label(egui::RichText::new(tr("Snapshots could not be loaded.")).strong());
+            ui.add_space(6.0);
+            let msg = ui.label(egui::RichText::new(&error).color(t.text_dim));
+            app.auto.add_response("launcher.gallery.error", &msg, &error);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(tr("Fix or remove the snapshot index file, then reopen Snapshots.")).color(t.text_dim).small());
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.button(tr("Close"));
+                app.auto.add_response("launcher.gallery.close", &r, "Close");
+                if r.clicked() {
+                    close_error = true;
+                }
+            });
+        });
+        app.dialog_state.launcher.gallery_selected = None;
+        app.dialog_state.launcher.gallery_focus_pending = false;
+        if close_error {
+            close(app, ctx);
+        }
+        return;
+    }
     let mut selected = app.dialog_state.launcher.gallery_selected.clone();
     if selected.as_ref().is_none_or(|f| !captures.iter().any(|c| &c.file == f)) {
         selected = captures.first().map(|c| c.file.clone());
@@ -602,15 +634,22 @@ pub fn show_gallery(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) {
     let mut action: Option<GalleryAction> = None;
 
     // Keyboard: Up / Down select, Delete removes, Cmd/Ctrl+C copies. A native copy arrives as
-    // `Event::Copy` (not a pressed C key); the dialog skips the app's key dispatcher.
-    let (up, down, delete, copy) = ctx.input(|i| {
-        (
-            i.key_pressed(egui::Key::ArrowUp),
-            i.key_pressed(egui::Key::ArrowDown),
-            i.key_pressed(egui::Key::Delete),
-            i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || (i.modifiers.command && i.key_pressed(egui::Key::C)),
-        )
-    });
+    // `Event::Copy` (not a pressed C key); the dialog skips the app's key dispatcher. A ScriptUI
+    // modal owns the keyboard while it is open, and a held Delete key must not remove one
+    // snapshot after another.
+    let keyboard_owned = super::scriptui_view::modal_window_open(app);
+    let (up, down, delete, copy) = if keyboard_owned {
+        (false, false, false, false)
+    } else {
+        ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Delete, pressed: true, repeat: false, .. })),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || (i.modifiers.command && i.key_pressed(egui::Key::C)),
+            )
+        })
+    };
     let mut focus_list_row = false;
     if let Some(i) = selected_index {
         if down && i + 1 < captures.len() {
@@ -1292,4 +1331,18 @@ pub fn show_settings(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tokens) 
         }
     }
     app.dialog_state.launcher.message = next_message;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::timecode_at;
+
+    #[test]
+    fn timecode_rounds_frames_into_the_seconds_field() {
+        assert_eq!(timecode_at(0.0, 30.0), "00:00:00:00");
+        assert_eq!(timecode_at(0.999, 30.0), "00:00:01:00");
+        assert_eq!(timecode_at(59.999, 30.0), "00:01:00:00");
+        assert_eq!(timecode_at(3599.999, 30.0), "01:00:00:00");
+        assert_eq!(timecode_at(1.5, 30.0), "00:00:01:15");
+    }
 }

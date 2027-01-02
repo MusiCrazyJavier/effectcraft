@@ -105,11 +105,14 @@ should use `quickLauncher.apply {favorite}` to apply a favorite. `quickLauncher.
 While file access is confined (`--automation-read-root` / `--automation-write-root`), the gallery
 commands (`quickLauncher.capture`, `.gallery`, `.exportCapture`, `.copyCapture`,
 `.deleteCaptures`) are refused because the snapshot folder lives outside the agent's granted
-folders. `quickLauncher.apply` checks a user preset path, whether given directly, serialized in
-`target`, resolved from a query or replayed from a favorite, against the read roots. Search and
-settings hide user presets and favorites outside those roots, and a shortcut for such a favorite
-cannot be set or cleared; `app.quickLauncher` with `favorite` resolves the favorite before
-applying so the same check applies. Confined bridge searches fetch all ranked candidates in one
+folders. The deferred frontend windows and queries (`app.quickLauncher`, `quickLauncher.openGallery`,
+`quickLauncher.openSettings`) are refused as well because they would later read the gallery or preset
+names under desktop authority; use the engine commands directly instead. `quickLauncher.apply`
+checks a user preset path, whether given directly, serialized in `target`, resolved from a query
+or replayed from a favorite, against the read roots. Search and settings hide user presets and
+favorites outside those roots, and a shortcut for such a favorite cannot be set or cleared;
+`app.quickLauncher` with `favorite` resolves the favorite before applying so the same check
+applies. Confined bridge searches fetch all ranked candidates in one
 call, filter by the caller's roots, then apply the caller's offset and limit. A confined headless session carries the same roots as a
 command gate, so nested `engine.batch` steps resolve and authorize launcher selectors at each
 step's execution boundary (and a failed atomic batch restores launcher settings). On a bridge/live

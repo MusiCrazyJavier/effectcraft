@@ -198,18 +198,26 @@ impl Backend {
         let confinement = self.confinement.clone();
         let mut batch_commands: Vec<String> = Vec::new();
         let headless = matches!(self.target, Target::Headless(_));
-        if let Some(c) = &confinement {
-            if id == "engine.batch" {
-                self.prepare_launcher_batch(c, &mut params, &mut batch_commands, headless)?;
-            } else if id == "app.quickLauncher"
-                && let Some(index) = params.get("favorite").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())
-            {
-                // The frontend launcher command applies a favorite by index too: resolve it here
-                // and apply the explicit target so this client's roots are checked.
+        // The frontend launcher command applies a favorite by index too, after the request's gate
+        // has ended. Apply it directly through `quickLauncher.apply` instead: a confined client
+        // resolves the target and checks its own roots first; a bridge without client-side roots
+        // (plain `mcp`'s window path) lets the window's agent scope check the engine command.
+        if id == "app.quickLauncher"
+            && let Some(index) = params.get("favorite").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())
+            && (confinement.is_some() || self.is_bridge())
+        {
+            if let Some(c) = &confinement {
                 let target = self.favorite_target(index)?;
                 check_resolved_target(c, &target)?;
                 self.run("quickLauncher.apply", json!({"target": target}))?;
-                return Ok(Value::Null);
+            } else {
+                self.run("quickLauncher.apply", json!({"favorite": index}))?;
+            }
+            return Ok(Value::Null);
+        }
+        if let Some(c) = &confinement {
+            if id == "engine.batch" {
+                self.prepare_launcher_batch(c, &mut params, &mut batch_commands, headless)?;
             } else if !headless {
                 // A headless session carries the client's gate, so the engine authorizes these at
                 // execution; a bridge/live session needs the client-side check before forwarding.

@@ -164,6 +164,13 @@ const REFUSED: &[&str] = &[
     "quickLauncher.exportCapture",
     "quickLauncher.deleteCaptures",
     "quickLauncher.copyCapture",
+    // Deferred frontend launcher windows and queries run after the request's gate has ended,
+    // showing gallery captures or preset names through the desktop UI. The checked
+    // `app.quickLauncher {favorite}` route is handled by `Backend::exec` through the direct
+    // `quickLauncher.apply` command before this refusal.
+    "app.quickLauncher",
+    "quickLauncher.openGallery",
+    "quickLauncher.openSettings",
 ];
 
 /// Most numbered folders `check_render_folder` inspects for one output; more are refused.
@@ -1916,8 +1923,16 @@ mod tests {
         {
             assert!(grant.check_command("quickLauncher.apply", &params).is_err(), "preset read outside the roots is refused: {params}");
         }
-        for id in ["quickLauncher.capture", "quickLauncher.gallery", "quickLauncher.exportCapture", "quickLauncher.deleteCaptures", "quickLauncher.copyCapture"]
-        {
+        for id in [
+            "quickLauncher.capture",
+            "quickLauncher.gallery",
+            "quickLauncher.exportCapture",
+            "quickLauncher.deleteCaptures",
+            "quickLauncher.copyCapture",
+            "quickLauncher.openGallery",
+            "quickLauncher.openSettings",
+            "app.quickLauncher",
+        ] {
             assert!(
                 grant.check_command(id, &serde_json::json!({"name": "a.png", "path": tmp.path().join("a.png")})).is_err(),
                 "{id} is refused while file access is confined"

@@ -345,6 +345,7 @@ fn escape_dialog(app: &mut EffectcraftApp, ctx: &egui::Context) {
         || crate::panels::shortcut_editor::confirming(app)
         || crate::panels::launcher::recording(app)
         || egui::Popup::is_any_open(ctx)
+        || crate::framework::popup_or_modal_open(ctx)
         || crate::color_picker::open_recently(ctx)
     {
         return;
@@ -749,7 +750,7 @@ fn handle_shortcuts_impl(app: &mut EffectcraftApp, ctx: &egui::Context, tab_only
     // The clipboard chords of a window with no canvas wait for this frame's pass only, whatever stops it.
     let queued = if tab_only { Vec::new() } else { std::mem::take(&mut app.forwarded.clips) };
     let start = modifiers_at_start(ctx);
-    if !tab_only && app.dialog.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if !tab_only && app.dialog.is_some() && (ctx.input(|i| i.key_pressed(egui::Key::Escape)) || crate::framework::field_escape(ctx)) {
         escape_dialog(app, ctx);
         return;
     }

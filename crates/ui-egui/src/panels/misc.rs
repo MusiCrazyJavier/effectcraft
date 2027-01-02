@@ -1,5 +1,6 @@
 //! Smaller panels: Preview, Audio, History, Markers and placeholders.
 
+use crate::controls::EditorUi as _;
 use crate::i18n::{tr, tr_args};
 use egui::{Align2, Color32, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::json;
@@ -310,7 +311,7 @@ fn dropdown_row(app: &mut EffectcraftApp, ui: &mut egui::Ui, r: Rect, key: &str,
         ui.set_min_width(r.width().max(140.0));
         let mut chosen = None;
         for (i, label) in items.iter().enumerate() {
-            let resp = ui.selectable_label(current == Some(i), label.as_str());
+            let resp = ui.choice(current == Some(i), label.as_str());
             app.auto.add(&format!("preview.{key}.{i}"), resp.rect, label);
             if resp.clicked() {
                 chosen = Some(i);
@@ -537,6 +538,7 @@ pub fn history(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
         } else if resp.hovered() {
             p.rect_filled(r, 0.0, t.hover);
         }
+        crate::panels::panel_kit::row_rule(&p, r.x_range(), r.max.y, t.separator);
         let x = r.min.x + 12.0 + n.depth as f32 * 14.0;
         if n.depth > 0 {
             // Branch marker.

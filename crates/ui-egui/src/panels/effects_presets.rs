@@ -5,6 +5,7 @@
 //! selected layers; dragging an effect or an animation preset onto a layer (timeline, viewer,
 //! Effect Controls) applies it there.
 
+use crate::controls::EditorUi as _;
 use crate::i18n::tr;
 use egui::{Align2, Color32, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::json;
@@ -227,6 +228,7 @@ fn folder_row(
     } else if resp.hovered() {
         lp.rect_filled(r, 0.0, t.hover);
     }
+    crate::panels::panel_kit::row_rule(lp, r.x_range(), r.max.y, t.separator);
     let tw = Rect::from_center_size(pos2(r.min.x + 12.0 + indent, r.center().y), vec2(12.0, 12.0));
     icons::paint(lp, tw, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.text_dim);
     let ic = Rect::from_center_size(pos2(r.min.x + 28.0 + indent, r.center().y), vec2(13.0, 13.0));
@@ -328,6 +330,7 @@ fn effect_row(
     } else if resp.hovered() {
         lp.rect_filled(r, 0.0, t.hover);
     }
+    crate::panels::panel_kit::row_rule(lp, r.x_range(), r.max.y, t.separator);
     icons::paint(lp, Rect::from_center_size(pos2(r.min.x + 44.0 + indent, r.center().y), vec2(12.0, 12.0)), Icon::Fx, t.text_dim);
     // The row draws the effect's name in the interface language; the automation label keeps the
     // registry's English name, which is what scripts and the control channel address (#821).
@@ -401,6 +404,7 @@ fn preset_row(
     } else if resp.hovered() {
         lp.rect_filled(r, 0.0, t.hover);
     }
+    crate::panels::panel_kit::row_rule(lp, r.x_range(), r.max.y, t.separator);
     icons::paint(lp, Rect::from_center_size(pos2(r.min.x + 58.0, r.center().y), vec2(12.0, 12.0)), Icon::Keyframe, t.text_dim);
     highlighted(lp, pos2(r.min.x + 70.0, r.center().y), name, query, &t);
     app.auto.add(auto_id, r, name);
@@ -586,9 +590,9 @@ fn contents_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, ctx: &egui::Contex
             let mut chosen = None;
             for (i, label) in menu.iter().enumerate() {
                 if label == "-" {
-                    ui.separator();
+                    ui.rule();
                 } else {
-                    let resp = ui.selectable_label(false, label);
+                    let resp = ui.choice(false, label);
                     // The ✓ and the padding are the menu's drawing: say it as a state.
                     let checkable = matches!(i, 0 | 1 | 2 | 4 | 6 | 7);
                     a11y::menu_item(&resp, label.trim_start_matches('✓').trim(), checkable.then(|| label.starts_with('✓')));

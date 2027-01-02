@@ -724,17 +724,29 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
         return super::prop_groups::paste_masks(s, p);
     }
     let cid = super::comp_id(s, p)?;
-    let clip = s.state.clipboard.clone();
+    let mut clip = s.state.clipboard.clone();
+    // A layer copied before its swatch was deleted keeps its colour but not the link (#3362).
+    for l in &mut clip {
+        effectcraft_project::swatches::unlink_missing(&s.project.swatches, &mut l.props);
+    }
+    let now = s.time_of(cid);
     let new = s.edit("Paste", None, |proj, st| {
         let mut next = proj.next_id;
         let comp = proj.comp_mut(cid).ok_or(crate::EngineError::NoComp)?;
         // Above the topmost selected layer (the top of the stack without one), in copy order, as
         // After Effects pastes: with layer 2 selected, three pasted layers become 2, 3 and 4.
         let at = comp.layers.iter().position(|l| st.selected_layers.contains(&l.id)).unwrap_or(0);
+        // #5813: layers that would all lie outside this comp move together, the earliest In point
+        // to its current time.
+        let outside = clip.iter().all(|l| l.in_point >= comp.duration || l.out_point <= Tick::ZERO);
+        let d = clip.iter().map(|l| l.in_point).min().filter(|_| outside).map_or(Tick::ZERO, |first| now - first);
         let mut created = vec![];
         let mut map = vec![];
         for (k, mut l) in clip.into_iter().enumerate() {
             let original = l.id;
+            l.start_time += d;
+            l.in_point += d;
+            l.out_point += d;
             reid(&mut l, &mut next);
             l.name = comp.unique_layer_name(&l.name);
             created.push(l.id);
